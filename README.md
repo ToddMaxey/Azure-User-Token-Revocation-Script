@@ -1,69 +1,57 @@
-### **Synopsis of the Script Function:**
+# Revoke Microsoft Entra user sign-in sessions
 
-This PowerShell script is designed to **revoke all active sign-in sessions** for one or more Azure AD users and prompt the script runner to manually instruct each user to **reset their password**. The script first checks if the necessary Microsoft Graph PowerShell modules are installed and then establishes a connection to Microsoft Graph with the required scopes. It retrieves and displays the user's last password change timestamp, revokes the user's sign-in sessions, and verifies the success of the revocation by querying Azure AD audit logs. Finally, it prompts the script runner to manually inform the user to reset their password for enhanced security.
+[Revoke_User_Tokens.ps1](./Revoke_User_Tokens.ps1) on `main` attempts to revoke a user's sign-in sessions, displays recent sign-in activity and reminds the operator to arrange a password reset. The [Initial release](https://github.com/ToddMaxey/Azure-User-Token-Revocation-Script/releases/tag/Initial) distributes a separate asset named `Azure-User-Token-Revocation-Script.ps1`. The behavior described here applies to the file on `main`.
 
-### **Detailed Description of the Script:**
+> **The script can report success without confirming revocation.** It requests only read permissions, does not check the revocation command's return value and treats a changed sign-in timestamp as proof of success. Verify the action independently before declaring an incident contained.
 
-1. **Administrative Privilege Check (`Test-IsAdmin`)**:
-   The script begins by ensuring it is being run with elevated privileges (as an administrator). This is essential for installing modules or running commands that interact with Microsoft Graph.
+## What revocation changes
 
-2. **Module Installation and Verification (`Ensure-Module`)**:
-   - The `Ensure-Module` function is called to check if the necessary PowerShell modules (such as **Microsoft.Graph.Authentication**, **Microsoft.Graph.Users**, and **Microsoft.Graph.Reports**) are installed.
-   - If any required module is missing, the script installs it using the **`Install-Module`** cmdlet.
-   
-3. **Setting Execution Policy**:
-   - The script temporarily sets the PowerShell execution policy to **RemoteSigned** to allow scripts to run in the session, ensuring that remote scripts with valid signatures can be executed.
+When Microsoft Graph processes a successful request, it advances the user's `signInSessionsValidFromDateTime`. Earlier refresh tokens and Microsoft Entra browser session cookies become invalid. Propagation can take several minutes. Applications may continue to accept previously issued access tokens or their own session cookies. External users authenticate through their home tenant, so revocation in the resource tenant does not revoke their home-tenant sessions.
 
-4. **Microsoft Graph Connection**:
-   - The script connects to **Microsoft Graph** using the **`Connect-MgGraph`** cmdlet with the scopes **User.Read.All**, **AuditLog.Read.All**, and **Directory.Read.All** to retrieve user information, audit logs, and revoke sessions.
-   - If the connection fails, an error message is displayed, and the script exits.
+The script does **not** change a password, disable an account or remove authentication methods. Its password-reset message is an instruction to the operator. Follow the organization's account recovery procedure and use a trusted channel to contact the user.
 
-5. **Main Loop for Processing Users**:
-   - The script enters a loop where it processes one or more users by prompting for their **User Principal Name (UPN)** or **ObjectID**.
-   
-6. **Querying the User's Last Sign-In Activity**:
-   - Before revoking the user's sessions, the script queries **Azure AD sign-in logs** for the user's most recent sign-in activity using **`Get-MgAuditLogSignIn`**. It retrieves details such as the sign-in time, status, application used, and IP address.
-   - The results are displayed in a table for the script runner’s reference.
+## Check prerequisites and effects
 
-7. **Revoking All Sign-In Sessions**:
-   - The script revokes all active sign-in sessions for the specified user by calling **`Revoke-MgUserSignInSession`**.
-   - This action invalidates all refresh tokens, forcing the user to reauthenticate on their next login.
+| Area | Current behavior |
+|---|---|
+| Local PowerShell session | The script attempts to set the process execution policy to `RemoteSigned` and install missing Graph Authentication, Users and Reports modules. It defines an administrator check but never calls it. |
+| Revocation command | `Revoke-MgUserSignInSession` belongs to `Microsoft.Graph.Users.Actions`. The script does not ensure that this module is installed. |
+| Graph permissions | The connection asks for `User.Read.All`, `AuditLog.Read.All` and `Directory.Read.All`. These alone cannot revoke sessions. Microsoft lists `User.RevokeSessions.All` as the least-privileged delegated permission for the action. The operator must also be authorized for the target user. |
+| Target selection | The script accepts a UPN or object ID and attempts revocation after the initial sign-in lookup. There is no separate target confirmation or dry-run mode. |
 
-8. **Retrieving the User’s Last Password Change Timestamp**:
-   - After revoking the sign-in sessions, the script retrieves the user's **last password change timestamp** using **`Get-MgUser`** with the `passwordLastSet` property.
-   - The date and time of the last password update are displayed. If this information is unavailable, the script provides an error message.
-   
-9. **Password Reset Instruction**:
-   - The script runner is explicitly instructed to inform the user to manually reset their password. This message is highlighted for urgency, ensuring the script runner takes immediate action to further secure the user account.
+## Evaluate with a test account
 
-10. **Waiting for Session Revocation to Propagate**:
-    - To allow the session revocation to propagate through Azure AD, the script pauses for 30 seconds using **`Start-Sleep`**.
+Use a dedicated test tenant and account where disrupting sign-in is acceptable. Confirm the tenant, UPN and object ID independently. Record the UTC start time and the user's existing session-validity timestamp. Check whether the revocation command is available before running the file.
 
-11. **Querying the Audit Logs for Revocation Confirmation**:
-    - The script queries **Azure AD audit logs** to check if the session revocation event has been logged. The audit log query uses **`Get-MgAuditLogDirectoryAudit`** to look for the "Revoke sign-in sessions" activity.
-    - If audit logs confirm the revocation, the details are displayed. If no audit events are found, the script issues a warning, prompting the script runner to verify the success of the revocation.
+```powershell
+Get-Command Revoke-MgUserSignInSession -ErrorAction Stop
+```
 
-12. **Querying the User's Post-Revocation Sign-In Activity**:
-    - The script checks the user's sign-in activity again to ensure no new sign-ins have occurred since the session revocation. If the sign-in timestamp remains unchanged, the user might still have valid access tokens, and the script informs the runner accordingly.
+From the folder containing the script, run the following command.
 
-13. **Prompt for Additional Users**:
-    - After processing the current user, the script prompts the runner to decide whether to revoke sessions for another user. The loop repeats if more users need to be processed.
-   
-14. **Completion Message**:
-    - Once all users have been processed, the script displays a final message indicating that the script execution is complete.
+```powershell
+.\Revoke_User_Tokens.ps1
+```
 
-### **Key Script Components**:
-1. **User Session Revocation**:
-   - The script ensures that user sessions are revoked, forcing users to reauthenticate.
-   
-2. **Manual Password Reset Notification**:
-   - The script runner is prompted to ensure that users reset their passwords, which adds an additional layer of security by invalidating any remaining valid access tokens.
+Authenticate when prompted and enter the test account's UPN. The script displays recent sign-in information, attempts revocation, queries password information, waits 30 seconds, then looks for audit and sign-in events. Enter `No` when asked about another user. Treat errors from Graph as unresolved even if the console subsequently announces success. Keep sign-in and audit output in a restricted location.
 
-3. **Audit Logging**:
-   - By querying the audit logs, the script helps verify that session revocation events were successfully logged.
+## Verify what happened
 
-4. **Last Password Change Timestamp**:
-   - Displaying the last password change timestamp helps the script runner assess whether the user’s password has been changed recently and whether further action is required.
+1. **Check the request.** Review the Graph response and errors. The script prints a revocation message immediately after the command without testing its result.
+2. **Check the directory.** In an independently authenticated read session, compare the user's session-validity timestamp before and after the attempt. The following example also retrieves the documented password timestamp. Replace the example UPN with the intended test account.
 
-### **Use Case**:
-This script is ideal for system administrators looking to revoke user sessions in Azure AD without using overly powerful permissions like **User.ReadWrite.All**. Instead, it focuses on revoking sessions and guiding the administrator to enforce password resets manually.
+   ```powershell
+   Get-MgUser -UserId 'testuser@contoso.com' -Property Id,UserPrincipalName,SignInSessionsValidFromDateTime,LastPasswordChangeDateTime |
+       Select-Object Id,UserPrincipalName,SignInSessionsValidFromDateTime,LastPasswordChangeDateTime
+   ```
+
+   The script itself requests `passwordLastSet`. Microsoft Graph exposes `lastPasswordChangeDateTime`, which can also reflect password creation.
+3. **Correlate the audit event.** Match the target object ID, actor, result and UTC time to this operation. The built-in search checks a UPN against the original input, even if an object ID was entered, and applies no time window. An old result can match, and a recent event may take time to appear.
+4. **Check continuing access separately.** A new sign-in record can represent a failed attempt. An unchanged timestamp only means the two queries returned the same time. Neither result establishes whether an existing application session still works.
+
+## Microsoft references
+
+- [Revoke sign-in sessions and required permissions](https://learn.microsoft.com/en-us/graph/api/user-revokesigninsessions?view=graph-rest-1.0)
+- [Revoke-MgUserSignInSession and its module](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.users.actions/revoke-mgusersigninsession?view=graph-powershell-1.0)
+- [Microsoft Graph user properties](https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0)
+- [Emergency access revocation, existing access tokens and application sessions](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access)

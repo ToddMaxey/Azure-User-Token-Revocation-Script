@@ -1,0 +1,40 @@
+PASS true: AcceptedTimestampAdvanced, POST=1, exit=0
+PASS false: GraphRejected, POST=1, exit=1
+PASS stringTrue: RequestUnconfirmed, POST=1, exit=1
+PASS numericTrue: RequestUnconfirmed, POST=1, exit=1
+PASS arrayTrue: RequestUnconfirmed, POST=1, exit=1
+PASS missingValue: RequestUnconfirmed, POST=1, exit=1
+PASS nullResponse: RequestUnconfirmed, POST=1, exit=1
+PASS postError: RequestUnconfirmed, POST=1, exit=1
+PASS nonTerminatingError: RequestUnconfirmed, POST=1, exit=1
+PASS unchanged: AcceptedUnverified, POST=1, exit=1
+PASS regressed: AcceptedUnverified, POST=1, exit=1
+PASS staleAdvance: AcceptedUnverified, POST=1, exit=1
+PASS future: AcceptedUnverified, POST=1, exit=1
+PASS malformedTimestamp: AcceptedUnverified, POST=1, exit=1
+PASS wrongVerifyId: AcceptedUnverified, POST=1, exit=1
+PASS nullBaseline: AcceptedUnverified, POST=1, exit=1
+PASS verifyError: AcceptedUnverified, POST=1, exit=1
+PASS delayed: AcceptedTimestampAdvanced, POST=1, exit=0
+PASS guest: NotAttempted, POST=0, exit=1
+PASS externalMember: NotAttempted, POST=0, exit=1
+PASS mismatch: NotAttempted, POST=0, exit=1
+PASS changedTarget: NotAttempted, POST=0, exit=1
+PASS lookupError: NotAttempted, POST=0, exit=1
+PASS contextDrift: NotAttempted, POST=0, exit=1
+PASS connectError: Startup/workflow stopped, POST=0, exit=1
+PASS wrongTenant: Startup/workflow stopped, POST=0, exit=1
+PASS missingScope: Startup/workflow stopped, POST=0, exit=1
+PASS existing: Startup/workflow stopped, POST=0, exit=1
+PASS preview: Preview, POST=0, exit=0
+PASS auditError: AcceptedTimestampAdvanced, POST=1, exit=0
+PASS objectId: AcceptedTimestampAdvanced, POST=1, exit=0
+PASS wrongObjectId: NotAttempted, POST=0, exit=1
+PASS multiple: NotAttempted, POST=1, exit=1
+PASS blankId: Skipped, POST=0, exit=1
+PASS wrongTypedId: Skipped, POST=0, exit=1
+PASS noTypedId: Skipped, POST=0, exit=1
+PASS promptError: NotAttempted, POST=0, exit=1
+PASS contextAfterPrompt: NotAttempted, POST=0, exit=1
+PASS realNonInteractive: NotAttempted, POST=0, exit=1
+39/39 scenarios passed (mock Graph; no live requests).

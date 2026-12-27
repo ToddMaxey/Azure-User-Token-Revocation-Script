@@ -1,57 +1,72 @@
-# Revoke Microsoft Entra user sign-in sessions
+# Revoke Microsoft Entra user sign-in sessions — 2.0.1 review candidate
 
-[Revoke_User_Tokens.ps1](./Revoke_User_Tokens.ps1) on `main` attempts to revoke a user's sign-in sessions, displays recent sign-in activity and reminds the operator to arrange a password reset. The [Initial release](https://github.com/ToddMaxey/Azure-User-Token-Revocation-Script/releases/tag/Initial) distributes a separate asset named `Azure-User-Token-Revocation-Script.ps1`. The behavior described here applies to the file on `main`.
+**Original project:** Todd Maxey, [Azure-User-Token-Revocation-Script](https://github.com/ToddMaxey/Azure-User-Token-Revocation-Script). Source reviewed: default branch `Revoke_User_Tokens.ps1`, blob `eaf1e00633034aadfee646f1298eb3705ffc2417`.
 
-> **The script can report success without confirming revocation.** It requests only read permissions, does not check the revocation command's return value and treats a changed sign-in timestamp as proof of success. Verify the action independently before declaring an incident contained.
+> **Review candidate — not production validated.** [Revoke_User_Tokens.ps1](./Revoke_User_Tokens.ps1) is the proposed 2.0.1 implementation. Offline tests passed; live Graph and Windows PowerShell 5.1 validation are still pending. Use only a disposable test account in a dedicated lab tenant until those checks have been completed. The [2024 Initial Release](https://github.com/ToddMaxey/Azure-User-Token-Revocation-Script/releases/tag/Initial) distributes a separate legacy asset and is not this candidate.
 
-## What revocation changes
+## What changed
 
-When Microsoft Graph processes a successful request, it advances the user's `signInSessionsValidFromDateTime`. Earlier refresh tokens and Microsoft Entra browser session cookies become invalid. Propagation can take several minutes. Applications may continue to accept previously issued access tokens or their own session cookies. External users authenticate through their home tenant, so revocation in the resource tenant does not revoke their home-tenant sessions.
+The original requests only read scopes, ignores the Boolean result of the revocation command, and treats a changed sign-in timestamp as proof of revocation. The new build separates the API's acknowledgement from independently observed directory state.
 
-The script does **not** change a password, disable an account or remove authentication methods. Its password-reset message is an instruction to the operator. Follow the organization's account recovery procedure and use a trusted channel to contact the user.
+- Uses Microsoft Graph v1.0 with `User.RevokeSessions.All` and `User.Read.All`. `AuditLog.Read.All` is requested only with `-IncludeAuditContext`. An appropriate Entra role and consent are also required.
+- Requires an explicit tenant GUID, validates the delegated authentication context, displays the exact UPN and immutable object ID, and prompts for confirmation. A separate exact GUID re-entry is required even if standard PowerShell confirmation is suppressed by `-Confirm:$false` or Yes to All. Blank, wrong, refused, or unavailable typed input prevents the POST. `-WhatIf` remains read-only and requires no typed confirmation. Subsequent reads and the POST use the immutable object ID. Guest and invitation-origin accounts are blocked as a precaution. User type and creation type do not establish home-tenant authority for every external account; independently verify ambiguous identities.
+- Captures the session-validity timestamp immediately before submission, requires an actual Boolean true from Graph, and polls the same object's timestamp. A usable pre-request baseline is required to establish advancement.
+- Treats old, regressed, unchanged, implausibly future, unreadable, or missing timestamps conservatively. Recent advancement is corroboration, not attribution of the change to this call alone. A two-minute clock-skew tolerance is allowed; keep the operator's clock synchronized.
+- Keeps prompt-driven multi-user use and optional before/after sign-in and directory audit context. It corrects the password timestamp property to `lastPasswordChangeDateTime`. Audit failures and new sign-in times never determine the revocation outcome.
+- No automatic module installation, process execution policy change, password reset, or account disablement. No script-level POST retry; SDK retry behavior is separate.
+- The script emits structured per-target records and nonzero exit status when any target was skipped, failed, or not independently verified.
 
-## Check prerequisites and effects
+## Status interpretation
 
-| Area | Current behavior |
+| Status | Meaning |
 |---|---|
-| Local PowerShell session | The script attempts to set the process execution policy to `RemoteSigned` and install missing Graph Authentication, Users and Reports modules. It defines an administrator check but never calls it. |
-| Revocation command | `Revoke-MgUserSignInSession` belongs to `Microsoft.Graph.Users.Actions`. The script does not ensure that this module is installed. |
-| Graph permissions | The connection asks for `User.Read.All`, `AuditLog.Read.All` and `Directory.Read.All`. These alone cannot revoke sessions. Microsoft lists `User.RevokeSessions.All` as the least-privileged delegated permission for the action. The operator must also be authorized for the target user. |
-| Target selection | The script accepts a UPN or object ID and attempts revocation after the initial sign-in lookup. There is no separate target confirmation or dry-run mode. |
+| AcceptedTimestampAdvanced | Graph returned Boolean true, and the target's session-validity timestamp advanced within a plausible window. |
+| AcceptedUnverified | Graph returned true, but no qualifying timestamp advance could be verified. Investigate before claiming success. |
+| GraphRejected | Graph returned Boolean false. |
+| RequestUnconfirmed | HTTP/transport error or unexpected response. The request outcome is not confirmed. Verify independently before retrying. |
+| NotAttempted | Target resolution, context, or preflight failed before POST. |
+| Preview | WhatIf; no POST sent. |
+| Skipped | Operator declined or did not enter the exact resolved object ID. No POST sent. |
 
-## Evaluate with a test account
+None of these statuses means an incident has been contained. Graph revocation invalidates prior refresh tokens and Entra session cookies, subject to propagation. Already issued access tokens and application-managed sessions may remain usable. External users must be handled in their home tenant. Follow the relevant incident-response procedure, including password recovery or reset, account controls, and independent investigation as appropriate.
 
-Use a dedicated test tenant and account where disrupting sign-in is acceptable. Confirm the tenant, UPN and object ID independently. Record the UTC start time and the user's existing session-validity timestamp. Check whether the revocation command is available before running the file.
+## Lab validation instructions
 
-```powershell
-Get-Command Revoke-MgUserSignInSession -ErrorAction Stop
-```
+Use a disposable member account in a dedicated tenant. The script is intended for Windows PowerShell 5.1 and PowerShell 7, but actual Windows/tenant integration has not been tested. This implementation targets the Global cloud only. Use an approved version of the Microsoft.Graph.Authentication module in a fresh PowerShell process with no existing Graph authentication context. If a persisted connection is present, consciously disconnect it in accordance with your operating procedures rather than overwriting it implicitly.
 
-From the folder containing the script, run the following command.
-
-```powershell
-.\Revoke_User_Tokens.ps1
-```
-
-Authenticate when prompted and enter the test account's UPN. The script displays recent sign-in information, attempts revocation, queries password information, waits 30 seconds, then looks for audit and sign-in events. Enter `No` when asked about another user. Treat errors from Graph as unresolved even if the console subsequently announces success. Keep sign-in and audit output in a restricted location.
-
-## Verify what happened
-
-1. **Check the request.** Review the Graph response and errors. The script prints a revocation message immediately after the command without testing its result.
-2. **Check the directory.** In an independently authenticated read session, compare the user's session-validity timestamp before and after the attempt. The following example also retrieves the documented password timestamp. Replace the example UPN with the intended test account.
+1. Run the offline regression suite from the repository root:
 
    ```powershell
-   Get-MgUser -UserId 'testuser@contoso.com' -Property Id,UserPrincipalName,SignInSessionsValidFromDateTime,LastPasswordChangeDateTime |
-       Select-Object Id,UserPrincipalName,SignInSessionsValidFromDateTime,LastPasswordChangeDateTime
+   pwsh -NoProfile -File .\Test-Revoke_User_Tokens.ps1
    ```
 
-   The script itself requests `passwordLastSet`. Microsoft Graph exposes `lastPasswordChangeDateTime`, which can also reflect password creation.
-3. **Correlate the audit event.** Match the target object ID, actor, result and UTC time to this operation. The built-in search checks a UPN against the original input, even if an object ID was entered, and applies no time window. An old result can match, and a recent event may take time to appear.
-4. **Check continuing access separately.** A new sign-in record can represent a failed attempt. An unchanged timestamp only means the two queries returned the same time. Neither result establishes whether an existing application session still works.
+2. Preview the exact account without submitting a revocation. Replace the tenant GUID and UPN with disposable lab values:
+
+   ```powershell
+   .\Revoke_User_Tokens.ps1 -TenantId '11111111-1111-1111-1111-111111111111' -Target 'test@example.invalid' -WhatIf
+   ```
+
+3. In a fresh process, run the same command without `-WhatIf`, optionally adding `-IncludeAuditContext`. Check the tenant, operator identity, UPN, object ID and prompt before authorizing. Retype the exact displayed object GUID as the independent confirmation. Press Enter without an ID to skip. The read-only context appears before the authorization step. The action can disrupt that test account's sign-ins.
+4. Verify the actual service response and `signInSessionsValidFromDateTime`. Compare with tenant logs and confirm refresh-token redemption fails after propagation using a disposable test client. Avoid exporting credentials or tokens. Do not infer failure if new sign-ins occur.
+5. Exercise permission denial, missing module, target lookup failure, delayed readback, guest/external target, mismatched or empty typed object ID, noninteractive confirmation failure, changed identity/tenant after confirmation, and cancellation. Validate both Windows PowerShell 5.1 and PowerShell 7 before publication. The 180-second default is a polling window, not a hard timeout on individual SDK HTTP requests.
+
+## Test evidence
+
+- PowerShell 7.4.22 (Linux): script parser and 39 entry-point mock regression scenarios passed. The isolated test module makes no network calls; no real Graph credentials were used.
+- Official Graph Authentication SDK 2.42.0: imported offline; verified the actual Connect-MgGraph parameter names, Invoke-MgGraphRequest HashTable output type, and authentication context property names. No API methods were invoked.
+- Live Graph v1.0 and Windows PowerShell 5.1 integration: pending test-tenant validation.
+
+See [test-results-2.0.1.txt](./test-results-2.0.1.txt) for the scenario list. The tests run locally with a fake Graph module and do not connect to Microsoft Entra.
+
+## Legacy release and promotion
+
+The [2024 Initial Release](https://github.com/ToddMaxey/Azure-User-Token-Revocation-Script/releases/tag/Initial) includes a distinct download named `Azure-User-Token-Revocation-Script.ps1`. Its bytes were not validated in the 2.0.1 tests. Treat that asset as legacy; do not assume it has the safeguards described here. A branch update does not replace an existing release asset. Promote 2.0.1 only after lab validation and update release notes to identify the applicable version without silently replacing the legacy download.
 
 ## Microsoft references
 
-- [Revoke sign-in sessions and required permissions](https://learn.microsoft.com/en-us/graph/api/user-revokesigninsessions?view=graph-rest-1.0)
-- [Revoke-MgUserSignInSession and its module](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.users.actions/revoke-mgusersigninsession?view=graph-powershell-1.0)
-- [Microsoft Graph user properties](https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0)
-- [Emergency access revocation, existing access tokens and application sessions](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access)
+- [revokeSignInSessions — permissions, response and external-account limitations](https://learn.microsoft.com/en-us/graph/api/user-revokesigninsessions?view=graph-rest-1.0)
+- [User resource properties](https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0)
+- [Graph PowerShell authentication and process-scoped connections](https://learn.microsoft.com/en-us/powershell/microsoftgraph/authentication-commands)
+- [Invoke-MgGraphRequest](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.authentication/invoke-mggraphrequest)
+- [Entra activity logs](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/howto-analyze-activity-logs)
+
